@@ -42,7 +42,7 @@ const CONFIG = {
   */
 
   catalogFile:
-    "historias.db",
+    "historias.json",
 
   legacyCatalogFile:
     "texto/config/historias.json",
@@ -123,6 +123,8 @@ let audioEnabled = false;
   //localStorage.getItem("audioEnabled") !== "false";
 
 let catalog = [];
+const unlockedItems = new Set();
+let categoriaFiltroHistoria = "";
 
 let currentHistoria = null;
 
@@ -225,6 +227,28 @@ async function initMenu() {
 }
 
 
+async function pedirSenhaAcesso(item, tipo) {
+  if (!item || !item.senha) return true;
+  const key = tipo === "historia" ? `historia:${item.id||item.titulo}` : `${tipo}:${currentHistoria&&currentHistoria.id||""}:${currentParte&&currentParte.id||""}:${item.id||item.titulo}`;
+  if (unlockedItems.has(key)) return true;
+  const senha = await new Promise(resolve => {
+    const overlay=document.createElement("div"); overlay.className="password-overlay";
+    overlay.innerHTML=`<div class=\"password-box\"><h3>Conteúdo protegido</h3><p>Digite a senha para acessar ${escapeHtml(item.titulo||tipo)}.</p><input type=\"password\" autocomplete=\"off\" placeholder=\"Senha\"><div class=\"password-actions\"><button type=\"button\" class=\"cancel\">Cancelar</button><button type=\"button\" class=\"confirm\">Desbloquear</button></div></div>`;
+    const inp=overlay.querySelector("input");
+    overlay.querySelector(".cancel").onclick=()=>{overlay.remove();resolve(null);};
+    overlay.querySelector(".confirm").onclick=()=>{const v=inp.value;overlay.remove();resolve(v);};
+    inp.addEventListener("keydown",e=>{if(e.key==="Enter")overlay.querySelector(".confirm").click();});
+    document.body.appendChild(overlay); inp.focus();
+  });
+  if (senha === null) return false;
+  if (senha !== item.senha) { showAccessError("Senha incorreta."); return false; }
+  unlockedItems.add(key); return true;
+}
+function escapeHtml(value){return String(value||"").replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/\"/g,"&quot;");}
+
+function showAccessError(msg){const el=document.createElement("div");el.className="access-toast";el.textContent=msg;document.body.appendChild(el);setTimeout(()=>el.remove(),2300);}
+function categoriaLabel(cat){if(!cat)return "";const s=document.createElement("span");s.className="categoria-badge";s.textContent=cat;return s;}
+
 function renderMenu(entries) {
 
   listaHistorias.innerHTML = "";
@@ -244,8 +268,10 @@ function renderMenu(entries) {
   listaHistorias.className =
     "historias-grid";
 
-
-  for (const entry of entries) {
+  const cats=[...new Set(entries.map(x=>x.categoria).filter(Boolean))];
+  if(cats.length){const filter=document.createElement("select");filter.className="categoria-filtro";filter.innerHTML=`<option value=\"\">Todas as categorias</option>`+cats.map(c=>`<option value=\"${escapeHtml(c)}\">${escapeHtml(c)}</option>`).join("");filter.value=categoriaFiltroHistoria;filter.onchange=()=>{categoriaFiltroHistoria=filter.value;renderMenu(entries);};listaHistorias.appendChild(filter);}
+  const filtered= categoriaFiltroHistoria ? entries.filter(e=>e.categoria===categoriaFiltroHistoria) : entries;
+  for (const entry of filtered) {
 
     const card =
       document.createElement(
@@ -286,6 +312,7 @@ function renderMenu(entries) {
     card.appendChild(
       titulo
     );
+    if(entry.categoria) card.appendChild(categoriaLabel(entry.categoria));
 
 
     if (
@@ -312,7 +339,7 @@ function renderMenu(entries) {
 
     card.addEventListener(
       "click",
-      () => abrirHistoria(entry)
+      async () => { if(await pedirSenhaAcesso(entry,"historia")) abrirHistoria(entry); }
     );
 
 
@@ -333,6 +360,7 @@ function abrirHistoria(historia) {
 
   currentParte =
     null;
+  categoriaFiltroCapitulo = "";
 
 
   /*
@@ -462,6 +490,7 @@ function renderPartes(historia) {
     card.appendChild(
       titulo
     );
+    if(parte.categoria) card.appendChild(categoriaLabel(parte.categoria));
 
 
     if (
@@ -488,10 +517,7 @@ function renderPartes(historia) {
 
     card.addEventListener(
       "click",
-      () => abrirParte(
-        historia,
-        parte
-      )
+      async () => { if(await pedirSenhaAcesso(parte,"capitulo")) abrirParte(historia,parte); }
     );
 
 
@@ -515,6 +541,8 @@ function abrirParte(
   currentParte =
     parte;
 
+  // Cada seção possui seu próprio filtro inicial; nunca reutiliza categoria de outra história/seção.
+  categoriaFiltroCapitulo = "";
   renderCapitulos(
     historia,
     parte
@@ -527,218 +555,149 @@ function abrirParte(
    RENDERIZAR CAPÍTULOS
    ========================================================= */
 
-function renderCapitulos(
+let categoriaFiltroCapitulo = "";
+
+async function renderCapitulos(
   historia,
   parte = null
 ) {
+  const fonte = parte || historia;
 
-  /*
-    Se "parte" for informada, lista só os capítulos dela.
-    Sem "parte", lista os capítulos da história inteira.
-  */
+  tituloHistoriaAtual.textContent = parte
+    ? `${historia.titulo} — ${parte.titulo}`
+    : historia.titulo;
 
-  const fonte =
-    parte || historia;
+  listaCapitulos.className = "historias-grid";
+  listaCapitulos.innerHTML = "";
 
+  let contador = Number.isFinite(Number(fonte.inicio))
+    ? Number(fonte.inicio)
+    : 1;
 
-  tituloHistoriaAtual.textContent =
-    parte
-      ? `${historia.titulo} — ${parte.titulo}`
-      : historia.titulo;
+  const capitulosPreparados = fonte.capitulos.map(capitulo => {
+    let numeroExibido;
 
-  listaCapitulos.innerHTML =
-    "";
+    if (
+      capitulo.numero !== null &&
+      capitulo.numero !== undefined &&
+      capitulo.numero !== ""
+    ) {
+      numeroExibido = capitulo.numero;
 
-
-  /*
-    Numeração automática.
-
-    Exemplo:
-
-      inicio = 0
-
-      capítulo sem número → 0
-      capítulo sem número → 1
-      [numero=5]            → 5
-      próximo sem número    → 6
-  */
-
-  let contador =
-    Number.isFinite(
-      Number(fonte.inicio)
-    )
-      ? Number(fonte.inicio)
-      : 1;
-
-
-  fonte.capitulos.forEach(
-    capitulo => {
-
-      let numeroExibido;
-
-
-      /*
-        Número manual.
-      */
-
-      if (
-        capitulo.numero !== null &&
-        capitulo.numero !== undefined &&
-        capitulo.numero !== ""
-      ) {
-
-        numeroExibido =
-          capitulo.numero;
-          
-        if (numeroExibido !== -1) {
-
-          const comoNumero =
-            parseFloat(
-              capitulo.numero
-            );
-    
-    
-          if (
-            !Number.isNaN(
-              comoNumero
-            )
-          ) {
-    
-            contador =
-              Math.floor(
-                comoNumero
-              ) + 1;
-    
-          }
-        
+      if (numeroExibido !== -1) {
+        const comoNumero = parseFloat(capitulo.numero);
+        if (!Number.isNaN(comoNumero)) {
+          contador = Math.floor(comoNumero) + 1;
         }
-
       }
-
-      /*
-        Número automático.
-      */
-
-      else {
-
-        numeroExibido =
-          contador;
-
-        contador += 1;
-
-      }
-
-
-      const card =
-        document.createElement(
-          "button"
-        );
-
-
-      card.type =
-        "button";
-
-      card.className =
-        "historia-card";
-
-
-      /*
-        Se o capítulo tiver capa própria,
-        usa a própria.
-
-        Caso contrário:
-        usa a capa da história.
-      */
-
-      const capa =
-        normalizeAssetPath(
-          capitulo.capa ||
-          (parte && parte.capa) ||
-          historia.capa,
-          "imagens/capas"
-        );
-
-
-      card.style.backgroundImage =
-        capa
-          ? `url("${escapeCssUrl(capa)}")`
-          : "none";
-
-
-      const titulo =
-        document.createElement(
-          "span"
-        );
-
-
-      titulo.className =
-        "historia-titulo";
-
-
-      titulo.textContent =
-        numeroExibido === -1
-          ? capitulo.titulo
-          : `${numeroExibido}. ${capitulo.titulo}`;
-
-
-      card.appendChild(
-        titulo
-      );
-
-
-      /*
-        Verifica progresso.
-      */
-
-      const progresso =
-        loadProgress(
-          capitulo
-        );
-
-
-      if (
-        progresso &&
-        progresso.sceneIndex > 0
-      ) {
-
-        const badge =
-          document.createElement(
-            "span"
-          );
-
-
-        badge.className =
-          "historia-progresso";
-
-
-        badge.textContent =
-          "Continuar";
-
-
-        card.appendChild(
-          badge
-        );
-
-      }
-
-
-      card.addEventListener(
-        "click",
-        () =>
-          openChapter(
-            historia,
-            capitulo
-          )
-      );
-
-
-      listaCapitulos.appendChild(
-        card
-      );
-
+    } else {
+      numeroExibido = contador;
+      contador += 1;
     }
-  );
 
+    const categoria =
+      capitulo.categoria ||
+      (parte && parte.categoria) ||
+      historia.categoria ||
+      "";
+
+    return {
+      capitulo,
+      numeroExibido,
+      categoria
+    };
+  });
+
+  // Mesmo mecanismo de lista/filtro das histórias
+  const cats = [
+    ...new Set(
+      capitulosPreparados
+        .map(item => item.categoria)
+        .filter(Boolean)
+    )
+  ];
+
+  const temSemCategoria = capitulosPreparados.some(item => !item.categoria);
+  const opcoesCategoria = temSemCategoria ? ["__uncategorized__", ...cats] : cats;
+
+  // Categoria inicial: capítulos sem categoria, quando houver; caso contrário,
+  // primeira categoria usada nesta seção. O filtro sempre é local à fonte atual.
+  if (opcoesCategoria.length && !opcoesCategoria.includes(categoriaFiltroCapitulo)) {
+    categoriaFiltroCapitulo = opcoesCategoria[0];
+  }
+
+  if (opcoesCategoria.length > 1) {
+    const filter = document.createElement("select");
+    filter.className = "categoria-filtro";
+    filter.innerHTML = opcoesCategoria.map(c => c === "__uncategorized__"
+      ? `<option value="__uncategorized__">Sem categoria</option>`
+      : `<option value="${escapeHtml(c)}">${escapeHtml(c)}</option>`).join("");
+    filter.value = categoriaFiltroCapitulo;
+    filter.onchange = () => {
+      categoriaFiltroCapitulo = filter.value;
+      renderCapitulos(historia, parte);
+    };
+    listaCapitulos.appendChild(filter);
+  }
+
+
+  // Senhas das categorias são armazenadas e consultadas no contexto da seção atual.
+  const mapaSenhasCategoria = (fonte && fonte.senhasCategorias) || {};
+  const senhaCategoriaAtual = categoriaFiltroCapitulo !== "__uncategorized__" ? (mapaSenhasCategoria[categoriaFiltroCapitulo] || "") : "";
+  if (senhaCategoriaAtual && !await pedirSenhaAcesso({id:categoriaFiltroCapitulo,titulo:categoriaFiltroCapitulo,senha:senhaCategoriaAtual}, "categoria")) {
+    listaCapitulos.appendChild(Object.assign(document.createElement("p"), {className:"status",textContent:"Categoria protegida. Acesso cancelado."}));
+    return;
+  }
+
+  const filtered = opcoesCategoria.length
+    ? capitulosPreparados.filter(item => categoriaFiltroCapitulo === "__uncategorized__" ? !item.categoria : item.categoria === categoriaFiltroCapitulo)
+    : capitulosPreparados;
+
+  for (const { capitulo, numeroExibido, categoria } of filtered) {
+    const card = document.createElement("button");
+    card.type = "button";
+    card.className = "historia-card";
+
+    const capa = normalizeAssetPath(
+      capitulo.capa ||
+        (parte && parte.capa) ||
+        historia.capa,
+      "imagens/capas"
+    );
+
+    card.style.backgroundImage = capa
+      ? `url("${escapeCssUrl(capa)}")`
+      : "none";
+
+    const titulo = document.createElement("span");
+    titulo.className = "historia-titulo";
+    titulo.textContent =
+      numeroExibido === -1
+        ? capitulo.titulo
+        : `${numeroExibido}. ${capitulo.titulo}`;
+
+    card.appendChild(titulo);
+
+    if (categoria) {
+      card.appendChild(categoriaLabel(categoria));
+    }
+
+    const progresso = loadProgress(capitulo);
+    if (progresso && progresso.sceneIndex > 0) {
+      const badge = document.createElement("span");
+      badge.className = "historia-progresso";
+      badge.textContent = "Continuar";
+      card.appendChild(badge);
+    }
+
+    card.addEventListener("click", async () => {
+      if (await pedirSenhaAcesso(capitulo, "episodio")) {
+        await openChapter(historia, capitulo);
+      }
+    });
+
+    listaCapitulos.appendChild(card);
+  }
 }
 
 
@@ -974,6 +933,8 @@ function normalizarCapitulo(capitulo) {
       "Capítulo sem título",
     capa:
       capitulo.capa || "",
+    categoria: capitulo.categoria || "",
+    senha: capitulo.senha || "",
     arquivo:
       capitulo.arquivo ||
       capitulo.id ||
@@ -1014,6 +975,9 @@ function normalizarCatalogo(
                   "Parte sem título",
                 capa:
                   parte.capa || "",
+                categoria: parte.categoria || "",
+                senha: parte.senha || "",
+                senhasCategorias: parte.senhasCategorias && typeof parte.senhasCategorias === "object" ? parte.senhasCategorias : {},
                 inicio:
                   normalizarInicio(
                     parte.inicio
@@ -1057,6 +1021,9 @@ function normalizarCatalogo(
           "História sem título",
         capa:
           historia.capa || "",
+        categoria: historia.categoria || "",
+        senha: historia.senha || "",
+        senhasCategorias: historia.senhasCategorias && typeof historia.senhasCategorias === "object" ? historia.senhasCategorias : {},
         inicio:
           normalizarInicio(
             historia.inicio
@@ -1080,6 +1047,9 @@ async function openChapter(
   capitulo
 ) {
 
+  if(!await pedirSenhaAcesso(historia,"historia")) return;
+  if(currentParte && !await pedirSenhaAcesso(currentParte,"capitulo")) return;
+  if(!await pedirSenhaAcesso(capitulo,"episodio")) return;
   currentHistoria =
     historia;
 

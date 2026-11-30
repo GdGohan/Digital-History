@@ -44,29 +44,34 @@ main{padding:0 8px 80px;max-width:900px;margin:0 auto}
 <body>
 
 <header>
-  <button id="btnAbrir">Abrir .db</button>
+  <button id="btnAbrir">Abrir .json</button>
   <button id="btnNovo">Novo</button>
-  <button id="btnSalvar" class="pri">Salvar .db</button>
+  <button id="btnSalvar" class="pri">Salvar .json</button>
   <button id="btnSalvarComo">Salvar como…</button>
-  <button id="btnTexto" title="Copiar ou colar o conteúdo do .db">Texto…</button>
+  <button id="btnTexto" title="Copiar ou colar o conteúdo do .json">Texto…</button>
   <span id="status">Sem arquivo</span>
 </header>
 
 <nav>
   <button data-a="tab" data-tab="estrutura" class="on">Estrutura</button>
-  <button data-a="tab" data-tab="capitulo">Capítulo</button>
+  <button data-a="tab" data-tab="capitulo">Episódios</button>
   <button data-a="tab" data-tab="personagens">Personagens</button>
+  <button data-a="tab" data-tab="config">Categorias</button>
 </nav>
 
 <main>
   <section id="tab-estrutura">
     <div id="tree"></div>
     <button data-a="addH">+ Nova história</button>
-    <p class="mut">Capas, imagens e áudios: use só o nome do arquivo (ex.: teresa_cover.jpg). Os arquivos em si continuam nas pastas do site.</p>
+    <p class="mut">Capítulos agrupam episódios. Categorias e senhas são opcionais. Capas, imagens e áudios: use só o nome do arquivo (ex.: teresa_cover.jpg). Os arquivos em si continuam nas pastas do site.</p>
   </section>
 
   <section id="tab-capitulo" class="hide">
     <div id="chapBox"></div>
+  </section>
+
+  <section id="tab-config" class="hide">
+    <div class="card"><h3>Categorias configuráveis</h3><p class="mut">Uma categoria por linha. Elas aparecerão nos campos de história e capítulo (agrupador de episódios).</p><textarea id="categoryList" style="min-height:180px"></textarea><button id="btnCatSave" class="pri">Aplicar categorias</button></div>
   </section>
 
   <section id="tab-personagens" class="hide">
@@ -254,7 +259,7 @@ function baixar(conteudo){
   const blob = new Blob([conteudo], {type:"application/octet-stream"});
   const a = document.createElement("a");
   a.href = URL.createObjectURL(blob);
-  a.download = "historias.db";
+  a.download = "historias.json";
   document.body.appendChild(a); a.click(); a.remove();
   setTimeout(()=>URL.revokeObjectURL(a.href), 4000);
 }
@@ -263,8 +268,8 @@ function baixar(conteudo){
 async function painelTexto(titulo, texto){
   const conteudo = JSON.stringify(serialize(), null, 2);
   const r = await dialogo({
-    titulo: titulo || "Texto do .db",
-    texto: texto || "Copie o conteúdo para guardar, ou cole aqui o conteúdo de um .db e toque em “Abrir este texto”.",
+    titulo: titulo || "Texto do .json",
+    texto: texto || "Copie o conteúdo para guardar, ou cole aqui o conteúdo de um .json e toque em “Abrir este texto”.",
     area: conteudo,
     botoes:[
       {id:"copiar",rot:"Copiar",manter:true},
@@ -293,7 +298,7 @@ function aviso0(msg){
   const el = $("mTexto"); el.textContent = msg; el.classList.remove("hide");
 }
 
-let db = {historias:[]};
+let db = {historias:[], categorias:[]};
 let pers = [];                 // [{_n:nome, imagem, transicao}]
 let sel = {h:-1,p:-1,c:-1};
 let dirty = false;
@@ -342,11 +347,25 @@ function normCap(c, usedFiles, base){
   let arq = c.arquivo || (base + "/" + id + ".txt");
   arq = uniq(arq, usedFiles); usedFiles.add(arq);
   return {
-    id, titulo: c.titulo || id,
+    id, titulo: c.titulo || id, categoria: c.categoria || "", senha: c.senha || "",
     numero: (c.numero === undefined || c.numero === null || c.numero === "") ? null : Number(c.numero),
     capa: c.capa || "", arquivo: arq,
     texto: typeof c.texto === "string" ? c.texto.replace(/\r\n?/g,"\n") : ""
   };
+}
+
+function categoryPasswordText(obj){
+  const map = obj && obj.senhasCategorias && typeof obj.senhasCategorias === "object" ? obj.senhasCategorias : {};
+  return Object.entries(map).filter(([cat,pw])=>cat && pw).map(([cat,pw])=>`${cat}|${pw}`).join("\n");
+}
+function parseCategoryPasswords(text){
+  const map = {};
+  String(text||"").split(/\r?\n/).forEach(line=>{
+    const ix=line.indexOf("|"); if(ix<1) return;
+    const cat=line.slice(0,ix).trim(), pw=line.slice(ix+1).trim();
+    if(cat && pw) map[cat]=pw;
+  });
+  return map;
 }
 
 function loadData(data){
@@ -359,13 +378,13 @@ function loadData(data){
     if(!n.texto) semTexto++;
     return n;
   });
-  db = {historias: data.historias.map(H=>{
+  db = {categorias: Array.isArray(data.categorias) ? data.categorias.map(String) : [], historias: data.historias.map(H=>{
     const hid = String(H.id || slug(H.titulo) || "historia");
     return {
-      id: hid, titulo: H.titulo || hid, capa: H.capa || "", inicio: num(H.inicio),
+      id: hid, titulo: H.titulo || hid, capa: H.capa || "", categoria: H.categoria || "", senha: H.senha || "", senhasCategorias: H.senhasCategorias && typeof H.senhasCategorias === "object" ? H.senhasCategorias : {}, inicio: num(H.inicio),
       partes: (Array.isArray(H.partes)?H.partes:[]).map(P=>({
         id: String(P.id || slug(P.titulo) || "parte"), titulo: P.titulo || P.id || "Parte",
-        capa: P.capa || "", inicio: num(P.inicio),
+        capa: P.capa || "", categoria: P.categoria || "", senha: P.senha || "", senhasCategorias: P.senhasCategorias && typeof P.senhasCategorias === "object" ? P.senhasCategorias : {}, inicio: num(P.inicio),
         capitulos: mapCaps(P.capitulos, hid)
       })),
       capitulos: (Array.isArray(H.partes) && H.partes.length) ? [] : mapCaps(H.capitulos, hid)
@@ -380,7 +399,7 @@ function loadData(data){
 function cleanCap(c){
   const o = {id:c.id, titulo:c.titulo};
   if(c.numero !== null && Number.isFinite(c.numero)) o.numero = c.numero;
-  if(c.capa) o.capa = c.capa;
+  if(c.capa) o.capa = c.capa; if(c.categoria) o.categoria = c.categoria; if(c.senha) o.senha = c.senha;
   o.arquivo = c.arquivo; o.texto = c.texto;
   return o;
 }
@@ -394,13 +413,14 @@ function serialize(){
     personagens[_n] = rest;
   });
   return {
-    versao: 1, personagens,
+    versao: 2, categorias: db.categorias || [], personagens,
     historias: db.historias.map(H=>{
       const o = {id:H.id, titulo:H.titulo, capa:H.capa};
+      if(H.categoria) o.categoria = H.categoria; if(H.senha) o.senha = H.senha;
       if(H.partes.length){
-        o.partes = H.partes.map(P=>({id:P.id,titulo:P.titulo,capa:P.capa,inicio:P.inicio,capitulos:P.capitulos.map(cleanCap)}));
+        o.partes = H.partes.map(P=>{const x={id:P.id,titulo:P.titulo,capa:P.capa,inicio:P.inicio,capitulos:P.capitulos.map(cleanCap)};if(P.categoria)x.categoria=P.categoria;if(P.senha)x.senha=P.senha;if(Object.keys(P.senhasCategorias||{}).length)x.senhasCategorias=P.senhasCategorias;return x;});
       }else{
-        o.inicio = H.inicio; o.capitulos = H.capitulos.map(cleanCap);
+        o.inicio = H.inicio; o.capitulos = H.capitulos.map(cleanCap); if(Object.keys(H.senhasCategorias||{}).length)o.senhasCategorias=H.senhasCategorias;
       }
       return o;
     })
@@ -425,7 +445,7 @@ $("btnAbrir").onclick = async ()=>{
   if(window.showOpenFilePicker && !isMobile){
     try{
       const [h] = await window.showOpenFilePicker({
-        types:[{description:"Banco de histórias", accept:{"text/plain":[".db",".json"]}}]
+        types:[{description:"Banco de histórias JSON", accept:{"application/json":[".json"]}}]
       });
       if(await abrirArquivo(await h.getFile())) fileHandle = h;
       return;
@@ -442,12 +462,12 @@ $("fileDb").onchange = async e=>{
 
 $("btnNovo").onclick = async ()=>{
   if(dirty && !(await confirmar("Há alterações não salvas. Começar um arquivo novo mesmo assim?"))) return;
-  db = {historias:[]}; pers = []; sel = {h:-1,p:-1,c:-1}; fileName = ""; fileHandle = null;
+  db = {historias:[], categorias:[]}; pers = []; sel = {h:-1,p:-1,c:-1}; fileName = ""; fileHandle = null;
   setDirty(false); renderAll();
 };
 
 function concluirSalvar(nome){
-  fileName = nome || "historias.db"; setDirty(false);
+  fileName = nome || "historias.json"; setDirty(false);
   try{ localStorage.removeItem(DRAFT); }catch(e){}
 }
 
@@ -466,8 +486,8 @@ async function gravar(escolher){
       let h = fileHandle;
       if(escolher || !h){
         h = await window.showSaveFilePicker({
-          suggestedName: (fileName && /\.db$/i.test(fileName)) ? fileName : "historias.db",
-          types:[{description:"Banco de histórias", accept:{"text/plain":[".db"]}}]
+          suggestedName: (fileName && /\.json$/i.test(fileName)) ? fileName : "historias.json",
+          types:[{description:"Banco de histórias JSON", accept:{"application/json":[".json"]}}]
         });
       }
       const w = await h.createWritable();
@@ -482,17 +502,17 @@ async function gravar(escolher){
   /* 2) WebView: não dá para confirmar se o download funcionou, então mostra o painel de texto
         (copiar / baixar) em vez de falhar em silêncio */
   if(isWebView){
-    await painelTexto("Salvar", "Toque em “Baixar arquivo”. Se nada aparecer na pasta de downloads, toque em “Copiar” e cole em um arquivo .db.");
+    await painelTexto("Salvar", "Toque em “Baixar arquivo”. Se nada aparecer na pasta de downloads, toque em “Copiar” e cole em um arquivo .json.");
     return;
   }
 
   /* 3) Celular (Chrome): folha de compartilhamento */
   if(isMobile && navigator.canShare && navigator.share){
     try{
-      const arq = new File([conteudo], "historias.db", {type:"text/plain"});
+      const arq = new File([conteudo], "historias.json", {type:"application/json"});
       if(navigator.canShare({files:[arq]})){
-        await navigator.share({files:[arq], title:"historias.db"});
-        concluirSalvar("historias.db"); return;
+        await navigator.share({files:[arq], title:"historias.json"});
+        concluirSalvar("historias.json"); return;
       }
     }catch(e){
       if(e && e.name==="AbortError") return;
@@ -502,7 +522,7 @@ async function gravar(escolher){
 
   /* 4) Download comum */
   baixar(conteudo);
-  concluirSalvar("historias.db");
+  concluirSalvar("historias.json");
 }
 
 $("btnSalvar").onclick = ()=>gravar(false);
@@ -597,11 +617,12 @@ document.addEventListener("click", e=>{
 });
 
 function showTab(name){
-  ["estrutura","capitulo","personagens"].forEach(t=>{
+  ["estrutura","capitulo","personagens","config"].forEach(t=>{
     $("tab-"+t).classList.toggle("hide", t!==name);
   });
   document.querySelectorAll("nav button").forEach(b=>b.classList.toggle("on", b.dataset.tab===name));
   if(name==="capitulo") renderChap();
+  if(name==="config") renderCategories();
   window.scrollTo(0,0);
 }
 
@@ -619,12 +640,12 @@ function capRows(h,p){
 }
 
 function renderTree(){
-  if(!db.historias.length){ $("tree").innerHTML = '<p class="mut">Nenhuma história. Toque em “+ Nova história” ou abra um .db.</p>'; return; }
+  if(!db.historias.length){ $("tree").innerHTML = '<p class="mut">Nenhuma história. Toque em “+ Nova história” ou abra um .json.</p>'; return; }
   $("tree").innerHTML = db.historias.map((H,h)=>{
     const partes = H.partes.map((P,p)=>`
       <div class="card">
         <div class="row">
-          <input class="grow" data-t="P" data-k="titulo" data-h="${h}" data-p="${p}" value="${esc(P.titulo)}" placeholder="Nome da parte">
+          <input class="grow" data-t="P" data-k="titulo" data-h="${h}" data-p="${p}" value="${esc(P.titulo)}" placeholder="Nome do capítulo / categoria">
           <button class="sm" data-a="upP" data-h="${h}" data-p="${p}">↑</button>
           <button class="sm" data-a="dnP" data-h="${h}" data-p="${p}">↓</button>
           <button class="sm dg" data-a="delP" data-h="${h}" data-p="${p}">✕</button>
@@ -633,9 +654,11 @@ function renderTree(){
           <input class="grow" data-t="P" data-k="capa" data-h="${h}" data-p="${p}" value="${esc(P.capa)}" placeholder="Capa (arquivo)">
           <input class="num" type="number" data-t="P" data-k="inicio" data-h="${h}" data-p="${p}" value="${esc(P.inicio)}" title="Número do primeiro capítulo">
         </div>
+        <div class="row"><div class="grow"><label>Categoria do capítulo (grupo de episódios)</label><select data-t="P" data-k="categoria" data-h="${h}" data-p="${p}">${categoryOptions(P.categoria)}</select></div><div class="grow"><label>Senha do capítulo (opcional)</label><input data-t="P" data-k="senha" data-h="${h}" data-p="${p}" type="password" value="${esc(P.senha||"")}" placeholder="Sem senha = livre"></div></div>
+        <label>Senhas das categorias de episódios (uma por linha: Categoria|senha)</label><textarea data-catpasswords="P" data-h="${h}" data-p="${p}" placeholder="Categoria|senha (deixe vazio para acesso livre)" style="min-height:72px">${esc(categoryPasswordText(P))}</textarea>
         ${capRows(h,p)}
         <div class="row">
-          <button class="sm" data-a="addC" data-h="${h}" data-p="${p}">+ Capítulo</button>
+          <button class="sm" data-a="addC" data-h="${h}" data-p="${p}">+ Episódios</button>
           <button class="sm" data-a="impNew" data-h="${h}" data-p="${p}">Importar .txt/.docx</button>
         </div>
       </div>`).join("");
@@ -644,7 +667,7 @@ function renderTree(){
           <input class="num" type="number" data-t="H" data-k="inicio" data-h="${h}" value="${esc(H.inicio)}"></div>
         ${capRows(h,-1)}
         <div class="row">
-          <button class="sm" data-a="addC" data-h="${h}">+ Capítulo</button>
+          <button class="sm" data-a="addC" data-h="${h}">+ Episódios</button>
           <button class="sm" data-a="impNew" data-h="${h}">Importar .txt/.docx</button>
         </div>`;
     return `<div class="card">
@@ -655,18 +678,34 @@ function renderTree(){
         <button class="sm dg" data-a="delH" data-h="${h}">✕</button>
       </div>
       <div class="row"><input class="grow" data-t="H" data-k="capa" data-h="${h}" value="${esc(H.capa)}" placeholder="Capa (arquivo)"></div>
+      <div class="row"><div class="grow"><label>Categoria da história</label><select data-t="H" data-k="categoria" data-h="${h}">${categoryOptions(H.categoria)}</select></div><div class="grow"><label>Senha da história (opcional)</label><input data-t="H" data-k="senha" data-h="${h}" type="password" value="${esc(H.senha||"")}" placeholder="Sem senha = livre"></div></div>
+      ${H.partes.length ? "" : `<label>Senhas das categorias de episódios (uma por linha: Categoria|senha)</label><textarea data-catpasswords="H" data-h="${h}" placeholder="Categoria|senha (deixe vazio para acesso livre)" style="min-height:72px">${esc(categoryPasswordText(H))}</textarea>`}
       ${partes}${direto}
-      <div class="row"><button class="sm" data-a="addP" data-h="${h}">+ Parte</button></div>
+      <div class="row"><button class="sm" data-a="addP" data-h="${h}">+ Capítulo (categoria)</button></div>
     </div>`;
   }).join("");
 }
 
 $("tree").addEventListener("input", e=>{
-  const t = e.target.dataset; if(!t.t) return;
+  const t=e.target.dataset;
+  if(e.target.dataset.catpasswords){
+    const H=db.historias[+t.h];
+    const obj=t.catpasswords==="P" ? H.partes[+t.p] : H;
+    obj.senhasCategorias=parseCategoryPasswords(e.target.value);
+    setDirty(true);
+    return;
+  }
+  if(!t.t) return;
   const obj = t.t==="H" ? db.historias[+t.h] : db.historias[+t.h].partes[+t.p];
   let v = e.target.value;
   if(t.k==="inicio") v = Number.isFinite(Number(v)) && v!=="" ? Number(v) : 1;
   obj[t.k] = v; setDirty(true);
+});
+
+$("tree").addEventListener("change", e=>{
+  const t=e.target.dataset; if(!t.t || e.target.tagName!=="SELECT") return;
+  const obj=t.t==="H" ? db.historias[+t.h] : db.historias[+t.h].partes[+t.p];
+  obj[t.k]=e.target.value; setDirty(true);
 });
 
 /* =========================================================
@@ -692,6 +731,7 @@ function renderChap(){
       <div class="grow"><label>Número (vazio = automático, -1 = sem número)</label><input id="cNumero" value="${c.numero===null?"":esc(c.numero)}"></div>
       <div class="grow"><label>Capa do capítulo (arquivo)</label><input id="cCapa" value="${esc(c.capa)}"></div>
     </div>
+    <div class="row"><div class="grow"><label>Categoria do episódio (opcional)</label><select id="cCategoria">${categoryOptions(c.categoria)}</select></div><div class="grow"><label>Senha do episódio (opcional)</label><input id="cSenha" type="password" value="${esc(c.senha||"")}" placeholder="Sem senha = livre"></div></div>
     <label>Personagem <span class="mut">[personagem=]</span></label>
     <input id="hPers" list="persList" value="${esc(hd.personagem)}"><datalist id="persList">${nomes}</datalist>
     <div class="row">
@@ -733,6 +773,8 @@ $("chapBox").addEventListener("input", e=>{
   const id = e.target.id;
   if(id==="cTitulo"){ c.titulo = e.target.value; setDirty(true); }
   else if(id==="cCapa"){ c.capa = e.target.value.trim(); setDirty(true); }
+  else if(id==="cCategoria"){ c.categoria=e.target.value; setDirty(true); }
+  else if(id==="cSenha"){ c.senha=e.target.value; setDirty(true); }
   else if(id==="cNumero"){
     const v = e.target.value.trim();
     c.numero = (v==="" || !Number.isFinite(Number(v))) ? null : Number(v); setDirty(true);
@@ -778,7 +820,22 @@ $("persBox").addEventListener("input", e=>{
 /* =========================================================
    INÍCIO
    ========================================================= */
-function renderAll(){ renderTree(); renderChap(); renderPers(); }
+
+function categoryOptions(selected){
+  const opts=["<option value=\"\">— Sem categoria —</option>"];
+  (db.categorias||[]).forEach(cat=>opts.push(`<option value=\"${esc(cat)}\" ${cat===selected?"selected":""}>${esc(cat)}</option>`));
+  if(selected && !(db.categorias||[]).includes(selected)) opts.push(`<option selected value=\"${esc(selected)}\">${esc(selected)} (antiga)</option>`);
+  return opts.join("");
+}
+function renderCategories(){
+  const el=$("categoryList"); if(el) el.value=(db.categorias||[]).join("\n");
+}
+$("btnCatSave").onclick=()=>{
+  db.categorias=[...new Set($("categoryList").value.split(/\r?\n/).map(x=>x.trim()).filter(Boolean))];
+  changed(); renderCategories(); aviso("Categorias atualizadas.");
+};
+
+function renderAll(){ renderTree(); renderChap(); renderPers(); renderCategories(); }
 
 (async function init(){
   renderAll();
